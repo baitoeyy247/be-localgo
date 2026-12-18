@@ -13,12 +13,35 @@ jobs:
         run: |
           set -euo pipefail
           BASE="https://be-localgo-ul36.onrender.com/api"
-          echo "==> health"
-          curl -fsS --retry 2 --max-time 60 "$BASE/health"
-          echo
+
+          # Render free often returns 502 immediately while the instance is
+          # spinning up. Keep trying until it is actually serving.
+          ping_until_up() {
+            local name="$1"
+            local url="$2"
+            local i=1
+            local max=10
+            local code
+            while [ "$i" -le "$max" ]; do
+              echo "==> $name attempt $i/$max"
+              code="$(curl -sS -o /dev/null -w "%{http_code}" --max-time 50 "$url" || true)"
+              echo "http=${code}"
+              case "$code" in
+                2*) return 0 ;;
+              esac
+              if [ "$i" -eq "$max" ]; then
+                echo "$name did not become ready (last http=${code})" >&2
+                return 1
+              fi
+              i=$((i + 1))
+              sleep 15
+            done
+          }
+
+          ping_until_up "health" "$BASE/health"
           echo "==> GET categories (public)"
-          curl -fsS --retry 1 --max-time 90 -o /dev/null -w "time_total=%{time_total}s http=%{http_code}\n" \
+          curl -fsS --retry 2 --retry-delay 5 --max-time 90 -o /dev/null -w "time_total=%{time_total}s http=%{http_code}\n" \
             "$BASE/categories"
           echo "==> GET search/providers (public, warms geo query)"
-          curl -fsS --retry 1 --max-time 90 -o /dev/null -w "time_total=%{time_total}s http=%{http_code}\n" \
+          curl -fsS --retry 2 --retry-delay 5 --max-time 90 -o /dev/null -w "time_total=%{time_total}s http=%{http_code}\n" \
             "$BASE/search/providers?lat=16.185&lng=103.302&radiusMeters=5000"
