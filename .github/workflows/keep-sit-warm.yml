@@ -11,11 +11,16 @@ jobs:
     steps:
       - name: Ping SIT health and core APIs
         run: |
-          set -euo pipefail
+          set -uo pipefail
           BASE="https://be-localgo-ul36.onrender.com/api"
 
-          # Render free often returns 502 immediately while the instance is
-          # spinning up. Keep trying until it is actually serving.
+          # Cold starts on Render free often return 502. Log that and keep the
+          # run green so GitHub does not send a "Run failed" email.
+          warn() {
+            echo "::warning::$*"
+            echo "$*" >&2
+          }
+
           ping_until_up() {
             local name="$1"
             local url="$2"
@@ -30,8 +35,8 @@ jobs:
                 2*) return 0 ;;
               esac
               if [ "$i" -eq "$max" ]; then
-                echo "$name did not become ready (last http=${code})" >&2
-                return 1
+                warn "$name did not become ready (last http=${code})"
+                return 0
               fi
               i=$((i + 1))
               sleep 15
@@ -39,9 +44,17 @@ jobs:
           }
 
           ping_until_up "health" "$BASE/health"
+
           echo "==> GET categories (public)"
-          curl -fsS --retry 2 --retry-delay 5 --max-time 90 -o /dev/null -w "time_total=%{time_total}s http=%{http_code}\n" \
-            "$BASE/categories"
+          if ! curl -fsS --retry 2 --retry-delay 5 --max-time 90 -o /dev/null -w "time_total=%{time_total}s http=%{http_code}\n" \
+            "$BASE/categories"; then
+            warn "categories ping failed"
+          fi
+
           echo "==> GET search/providers (public, warms geo query)"
-          curl -fsS --retry 2 --retry-delay 5 --max-time 90 -o /dev/null -w "time_total=%{time_total}s http=%{http_code}\n" \
-            "$BASE/search/providers?lat=16.185&lng=103.302&radiusMeters=5000"
+          if ! curl -fsS --retry 2 --retry-delay 5 --max-time 90 -o /dev/null -w "time_total=%{time_total}s http=%{http_code}\n" \
+            "$BASE/search/providers?lat=16.185&lng=103.302&radiusMeters=5000"; then
+            warn "search/providers ping failed"
+          fi
+
+          exit 0
